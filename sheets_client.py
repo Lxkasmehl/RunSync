@@ -206,14 +206,21 @@ class SheetsClient:
                                {"range": f"K{row}", "values": [[f'=HYPERLINK("{url}";"{title}")']]}],
                               value_input_option="USER_ENTERED")
         if row > 2 and not overview.acell(f"C{row}", value_render_option="FORMULA").value:
-            first_col, last_col = 2, 8  # C-H, 0-based end exclusive
-            self.sh.batch_update({"requests": [{"copyPaste": {
+            self.copy_row_above(overview, row)
+        return row
+
+    def copy_row_above(self, overview, row):
+        """Formulas of columns C-H and the formatting of the whole row (alignment, number formats) from the row
+        above; nothing written by hand is overwritten."""
+        def copy(first_col, last_col, paste_type):
+            return {"copyPaste": {
                 "source": {"sheetId": overview.id, "startRowIndex": row - 2, "endRowIndex": row - 1,
                            "startColumnIndex": first_col, "endColumnIndex": last_col},
                 "destination": {"sheetId": overview.id, "startRowIndex": row - 1, "endRowIndex": row,
                                 "startColumnIndex": first_col, "endColumnIndex": last_col},
-                "pasteType": "PASTE_FORMULA"}}]})
-        return row
+                "pasteType": paste_type}}
+        self.sh.batch_update({"requests": [copy(0, overview.col_count, "PASTE_FORMAT"),
+                                           copy(2, 8, "PASTE_FORMULA")]})  # C-H, 0-based end exclusive
 
     def _read(self, worksheet, cells):
         result = worksheet.batch_get(cells)
