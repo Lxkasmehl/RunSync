@@ -90,7 +90,12 @@ def seed_ledger(sheets_client, strava_client, since="2020-01-01"):
 
 
 def update_p4_p7(sheets_client, strava_client):
-    """P7 = number of yoga sessions, P4 = number of workouts, for finished weeks without values."""
+    """P7 = number of yoga sessions, P4 = number of workouts, for finished weeks without values.
+
+    Runs weekly (Sunday morning), so it first creates the worksheet of the current week and any missing ones:
+    every week gets a worksheet, even one without activities.
+    """
+    created = sheets_client.ensure_weeks(datetime.now())
     done = []
     for ws in sheets_client.get_empty_p4_p7_worksheets() or []:
         parts = ws.acell("B1").value.split()
@@ -104,7 +109,7 @@ def update_p4_p7(sheets_client, strava_client):
         ws.batch_update([{"range": "P7", "values": [[yoga]]}, {"range": "P4", "values": [[workout]]}])
         done.append({"sheet": ws.title, "yoga": yoga, "workout": workout})
         print(f"{ws.title}: P7={yoga}, P4={workout}")
-    return {"weeks": done}
+    return {"weeks": done, "created": created}
 
 
 def transfer_to_garmin(strava_client, garmin_client, days=14, stop_at_transferred=True):

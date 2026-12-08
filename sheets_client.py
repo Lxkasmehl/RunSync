@@ -25,6 +25,7 @@ from gspread.utils import Dimension
 load_dotenv()
 
 LEDGER_FILE = os.path.join(os.getenv("DATA_DIR", "."), "ledger.json")
+MAX_GAP_WEEKS = 12  # at most this many empty weeks are filled in at once
 WEEK_TITLE = re.compile(r"^KW\d{3,4}$")  # week worksheets; any other worksheet (overview, analysis, template) is left alone
 ledger_lock = threading.Lock()
 
@@ -134,12 +135,48 @@ class SheetsClient:
         self._worksheets_cache_timestamp = None
 
     def week_worksheet(self, date):
-        """Week worksheet for a date; created from the "leer" (empty) template if needed."""
+        """Week worksheet for a date; created from the "leer" (empty) template if needed.
+
+        Every week gets a worksheet, even without any activity: weeks missing between the newest worksheet and
+        this one are created first (empty), so a break shows up as 0 km instead of disappearing.
+        """
         title, week_number, week_start = week_title(date)
         existing = next((ws for ws in self._get_worksheets_cached() if ws.title == title), None)
         if existing:
             return existing
+        self.ensure_weeks(week_start - timedelta(days=7))
+        return self._create_week(date)
 
+    def newest_week_start(self):
+        """Start (Sunday) of the newest week worksheet, from its header in B1, or None."""
+        weeks = self.week_worksheets(cached=False)
+        if not weeks:
+            return None
+        match = re.search(r"\d\d\.\d\d\.\d{4}", weeks[0].acell("B1").value or "")
+        return datetime.strptime(match.group(0), "%d.%m.%Y") if match else None
+
+    def ensure_weeks(self, until, max_weeks=MAX_GAP_WEEKS):
+        """Create the worksheets of all weeks after the newest one up to the week of `until`, oldest first.
+
+        Returns the titles created. Does nothing for weeks before the newest worksheet; max_weeks guards against
+        a broken header creating dozens of worksheets.
+        """
+        newest = self.newest_week_start()
+        if newest is None:
+            return []
+        target = week_title(until)[2].replace(hour=0, minute=0, second=0, microsecond=0)
+        created = []
+        start = newest + timedelta(days=7)
+        while start <= target and len(created) < max_weeks:
+            title = week_title(start)[0]
+            if not any(ws.title == title for ws in self._get_worksheets_cached()):
+                self._create_week(start)
+                created.append(title)
+            start += timedelta(days=7)
+        return created
+
+    def _create_week(self, date):
+        title, week_number, week_start = week_title(date)
         print("Creating new worksheet:", title)
         self._clear_worksheets_cache()
         try:

@@ -93,6 +93,58 @@ class FakeSheets(sheets_client.SheetsClient):
         worksheet.cells.update(updates)
 
 
+class NamedSheet:
+    def __init__(self, title):
+        self.title = title
+
+
+class GapSheets(sheets_client.SheetsClient):
+    """Only week worksheets with titles; creating one records it (newest first, like in the real sheet)."""
+
+    def __init__(self, newest_start, titles):
+        self.newest_start = newest_start
+        self.sheets = [NamedSheet(t) for t in titles]
+        self.created = []
+
+    def _get_worksheets_cached(self):
+        return self.sheets
+
+    def week_worksheets(self, cached=True):
+        return self.sheets
+
+    def newest_week_start(self):
+        return self.newest_start
+
+    def _create_week(self, date):
+        title = sheets_client.week_title(date)[0]
+        self.created.append(title)
+        self.sheets.insert(0, NamedSheet(title))
+        return self.sheets[0]
+
+
+class EveryWeekHasASheet(unittest.TestCase):
+    def test_missing_weeks_are_created_oldest_first(self):
+        # Newest worksheet KW4926 (Nov 29), next activity on Thursday Dec 17 (KW5126): KW5026 first, then KW5126
+        s = GapSheets(datetime(2026, 11, 29), ["KW4926"])
+        ws = s.week_worksheet(datetime(2026, 12, 17, 7))
+        self.assertEqual(s.created, ["KW5026", "KW5126"])
+        self.assertEqual(ws.title, "KW5126")
+
+    def test_ensure_weeks_up_to_now(self):
+        s = GapSheets(datetime(2026, 11, 29), ["KW4926"])
+        self.assertEqual(s.ensure_weeks(datetime(2026, 12, 13, 5)), ["KW5026", "KW5126"])
+        self.assertEqual(s.ensure_weeks(datetime(2026, 12, 13, 5)), [])
+
+    def test_nothing_for_existing_or_older_weeks(self):
+        s = GapSheets(datetime(2026, 11, 29), ["KW4926"])
+        self.assertEqual(s.ensure_weeks(datetime(2026, 12, 1)), [])
+        self.assertEqual(s.ensure_weeks(datetime(2026, 10, 1)), [])
+
+    def test_limit(self):
+        s = GapSheets(datetime(2026, 1, 4), ["KW226"])
+        self.assertEqual(len(s.ensure_weeks(datetime(2026, 12, 1), max_weeks=3)), 3)
+
+
 class RunTexts(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
