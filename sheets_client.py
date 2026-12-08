@@ -12,6 +12,7 @@ corrected text replaces the previous one instead of being appended.
 """
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -24,6 +25,7 @@ from gspread.utils import Dimension
 load_dotenv()
 
 LEDGER_FILE = os.path.join(os.getenv("DATA_DIR", "."), "ledger.json")
+WEEK_TITLE = re.compile(r"^KW\d{3,4}$")  # week worksheets; any other worksheet (overview, analysis, template) is left alone
 ledger_lock = threading.Lock()
 
 
@@ -97,7 +99,7 @@ class SheetsClient:
     def get_first_not_completed_day(self):
         """First day in the newest week worksheet without any entry."""
         print("Getting first not completed day...")
-        latest = self.sh.worksheets()[2]
+        latest = self.week_worksheets(cached=False)[0]
         week_start = datetime.strptime(latest.acell("B1").value.split()[3], "%d.%m.%Y")
         data_range = latest.get(range_name="B3:O8", major_dimension=Dimension.cols)
         while data_range and all(x in ["", "0", None] for x in data_range[-1]):
@@ -122,6 +124,11 @@ class SheetsClient:
                 print("Rate limit exceeded while fetching worksheets list. Waiting 60 seconds...")
                 time.sleep(60)
 
+    def week_worksheets(self, cached=True):
+        """Week worksheets in sheet order, newest first (they come right after the "leer" template)."""
+        worksheets = self._get_worksheets_cached() if cached else self.sh.worksheets()
+        return [ws for ws in worksheets if WEEK_TITLE.match(ws.title)]
+
     def _clear_worksheets_cache(self):
         self._worksheets_cache = None
         self._worksheets_cache_timestamp = None
@@ -137,7 +144,9 @@ class SheetsClient:
         self._clear_worksheets_cache()
         try:
             template = self.sh.worksheet("leer")
-            worksheet = self.sh.duplicate_sheet(source_sheet_id=template.id, insert_sheet_index=2, new_sheet_name=title)
+            # Right after the template, so other worksheets in front of it (overview, analysis) can be added freely
+            worksheet = self.sh.duplicate_sheet(source_sheet_id=template.id, insert_sheet_index=template.index + 1,
+                                                new_sheet_name=title)
         except APIError as e:
             if "already exists" not in str(e):
                 raise
@@ -269,7 +278,7 @@ class SheetsClient:
     def get_empty_p4_p7_worksheets(self):
         """Week worksheets without P4/P7 values, from the newest down to the first filled one."""
         print("Getting empty P4/P7 worksheets...")
-        worksheets = [ws for ws in self._get_worksheets_cached() if ws.title not in ["Übersicht", "leer"]]
+        worksheets = self.week_worksheets()
         empty = []
         for i, ws in enumerate(worksheets):
             if i:
