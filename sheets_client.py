@@ -83,7 +83,7 @@ def week_title(date):
     week_number = date.isocalendar()[1]
     if date.weekday() == 6:  # Sunday already belongs to the next week
         week_number += 1
-    return f"KW{week_number}{week_start.strftime('%y')}", week_number, week_start
+    return f"KW{week_number:02d}{week_start.strftime('%y')}", week_number, week_start  # KW0127, not KW127
 
 
 def activity_date(activity):
@@ -189,19 +189,31 @@ class SheetsClient:
                 raise
             return self.sh.worksheet(title)
 
-        # Overview ("Übersicht"): name in column A, link in column K
+        week_end = week_start + timedelta(days=6)
+        worksheet.update_acell("B1", f"KW {title[2:]} - {week_start:%d.%m.%Y} - {week_end:%d.%m.%Y}")
+        self.overview_row(title, worksheet.id)
+        return worksheet
+
+    def overview_row(self, title, sheet_id):
+        """Row of a week in the overview ("Übersicht"): name in column A, link in column K, and the formulas of
+        columns C-H (title, km, miles, ...) copied from the row above, so the row works right away.
+        Columns written by hand (event, comment, ...) are never touched. Returns the row number."""
         overview = self.sh.worksheet("Übersicht")
         col_a = overview.col_values(1)
-        col_k = overview.col_values(11)
-        if title not in col_a:
-            overview.update_acell(f"A{len(col_a) + 1}", title)
-        if not any("HYPERLINK(" in str(v) and title in str(v) for v in col_k):
-            url = f"https://docs.google.com/spreadsheets/d/{self.sh.id}/edit#gid={worksheet.id}"
-            overview.update_acell(f"K{len(col_k) + 1}", f'=HYPERLINK("{url}";"{title}")')
-
-        week_end = week_start + timedelta(days=6)
-        worksheet.update_acell("B1", f"KW {week_number}{week_start.strftime('%y')} - {week_start:%d.%m.%Y} - {week_end:%d.%m.%Y}")
-        return worksheet
+        row = col_a.index(title) + 1 if title in col_a else len(col_a) + 1
+        url = f"https://docs.google.com/spreadsheets/d/{self.sh.id}/edit#gid={sheet_id}"
+        overview.batch_update([{"range": f"A{row}", "values": [[title]]},
+                               {"range": f"K{row}", "values": [[f'=HYPERLINK("{url}";"{title}")']]}],
+                              value_input_option="USER_ENTERED")
+        if row > 2 and not overview.acell(f"C{row}", value_render_option="FORMULA").value:
+            first_col, last_col = 2, 8  # C-H, 0-based end exclusive
+            self.sh.batch_update({"requests": [{"copyPaste": {
+                "source": {"sheetId": overview.id, "startRowIndex": row - 2, "endRowIndex": row - 1,
+                           "startColumnIndex": first_col, "endColumnIndex": last_col},
+                "destination": {"sheetId": overview.id, "startRowIndex": row - 1, "endRowIndex": row,
+                                "startColumnIndex": first_col, "endColumnIndex": last_col},
+                "pasteType": "PASTE_FORMULA"}}]})
+        return row
 
     def _read(self, worksheet, cells):
         result = worksheet.batch_get(cells)

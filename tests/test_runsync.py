@@ -18,6 +18,8 @@ class WeekAndCells(unittest.TestCase):
         self.assertEqual(sheets_client.week_title(datetime(2026, 10, 18, 8))[0], "KW4326")
         self.assertEqual(sheets_client.week_title(datetime(2026, 10, 25, 8))[0], "KW4426")
         self.assertEqual(sheets_client.week_title(datetime(2026, 10, 24, 20))[0], "KW4326")
+        # Weeks 1-9 with a leading zero, like the older worksheets
+        self.assertEqual(sheets_client.week_title(datetime(2027, 1, 6, 8))[0], "KW0127")
 
     def test_slot_cells(self):
         # Thursday morning: columns J/K, rows 3-5
